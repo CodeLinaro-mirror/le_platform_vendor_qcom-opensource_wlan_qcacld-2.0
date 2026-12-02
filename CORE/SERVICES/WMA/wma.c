@@ -8544,6 +8544,49 @@ wma_register_ll_stats_event_handler(tp_wma_handle wma_handle)
 #endif /* WLAN_FEATURE_LINK_LAYER_STATS */
 
 #ifdef WLAN_FEATURE_ROAM_OFFLOAD
+static inline bool wmi_is_roam_sync_frame_invalid(uint32_t len)
+{
+	return (len && len < sizeof(struct ieee80211_frame));
+}
+
+static VOS_STATUS wmi_is_roam_sync_frame_len_valid(
+				WMI_ROAM_SYNCH_EVENTID_param_tlvs *param_buf)
+{
+	wmi_roam_synch_event_fixed_param *synch_event = param_buf->fixed_param;
+
+	if (synch_event->bcn_probe_rsp_len >
+	    param_buf->num_bcn_probe_rsp_frame ||
+	    wmi_is_roam_sync_frame_invalid(synch_event->bcn_probe_rsp_len)) {
+		WMA_LOGD("Invalid bcn payload len: bcn:%d num_bcn_probe_rsp_len %d vdev:%d",
+			 synch_event->bcn_probe_rsp_len,
+			 param_buf->num_bcn_probe_rsp_frame,
+			 synch_event->vdev_id);
+		return VOS_STATUS_E_FAILURE;
+	}
+
+	if (synch_event->reassoc_req_len >
+	    param_buf->num_reassoc_req_frame ||
+	    wmi_is_roam_sync_frame_invalid(synch_event->reassoc_req_len)) {
+		WMA_LOGD("Invalid req payload len: req:%d num_reassoc_req_len %d vdev:%d",
+			 synch_event->reassoc_req_len,
+			 param_buf->num_reassoc_req_frame,
+			 synch_event->vdev_id);
+		return VOS_STATUS_E_FAILURE;
+	}
+
+	if (synch_event->reassoc_rsp_len >
+	    param_buf->num_reassoc_rsp_frame ||
+	    wmi_is_roam_sync_frame_invalid(synch_event->reassoc_rsp_len)) {
+		WMA_LOGD("Invalid rsp payload len: rsp:%d num_reassoc_rsp_len %d vdev:%d",
+			 synch_event->reassoc_rsp_len,
+			 param_buf->num_reassoc_rsp_frame,
+			 synch_event->vdev_id);
+		return VOS_STATUS_E_FAILURE;
+	}
+
+	return VOS_STATUS_SUCCESS;
+}
+
 static int wma_roam_synch_event_handler(void *handle, u_int8_t *event, u_int32_t len)
 {
 	WMI_ROAM_SYNCH_EVENTID_param_tlvs *param_buf = NULL;
@@ -8556,6 +8599,7 @@ static int wma_roam_synch_event_handler(void *handle, u_int8_t *event, u_int32_t
 	int size=0;
 	tSirRoamOffloadSynchInd *pRoamOffloadSynchInd;
 	uint32_t roam_synch_data_len;
+	VOS_STATUS vos_status;
 
 	WMA_LOGD("LFR3:%s", __func__);
 	if (!event) {
@@ -8581,18 +8625,10 @@ static int wma_roam_synch_event_handler(void *handle, u_int8_t *event, u_int32_t
 		return -EINVAL;
 	}
 
-	if (synch_event->bcn_probe_rsp_len >
-	    param_buf->num_bcn_probe_rsp_frame ||
-	    synch_event->reassoc_req_len >
-	    param_buf->num_reassoc_req_frame ||
-	    synch_event->reassoc_rsp_len >
-	    param_buf->num_reassoc_rsp_frame) {
-		WMA_LOGE("Invalid synch payload: LEN bcn:%d, req:%d, rsp:%d",
-			synch_event->bcn_probe_rsp_len,
-			synch_event->reassoc_req_len,
-			synch_event->reassoc_rsp_len);
+	vos_status = wmi_is_roam_sync_frame_len_valid(param_buf);
+
+	if (!VOS_IS_STATUS_SUCCESS(vos_status))
 		return -EINVAL;
-	}
 
 	DPTRACE(adf_dp_trace_record_event(ADF_DP_TRACE_EVENT_RECORD,
 		synch_event->vdev_id, ADF_PROTO_TYPE_EVENT, ADF_ROAM_SYNCH));
@@ -43046,7 +43082,11 @@ struct ieee80211com* wma_dfs_attach(struct ieee80211com *dfs_ic)
     dfs_ic->ic_update_dfs_cac_block_tx = ieee80211_update_dfs_cac_block_tx;
     adf_os_spinlock_init(&dfs_ic->chan_lock);
     /* Initializes DFS Data Structures and queues*/
-    dfs_attach(dfs_ic);
+    if (dfs_attach(dfs_ic) == 1) {
+        WMA_LOGE("%s: DFS attach failed", __func__);
+        wma_dfs_detach(dfs_ic);
+        return NULL;
+    }
 
     return dfs_ic;
 }
